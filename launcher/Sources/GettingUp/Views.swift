@@ -198,7 +198,6 @@ struct Ready: View {
                         }
                     }
                     Toggle("Smooth edges (anti-aliasing)", isOn: $model.settings.antialiasing)
-                    Toggle("Frame rate display", isOn: $model.settings.showFrameRate)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 12) {

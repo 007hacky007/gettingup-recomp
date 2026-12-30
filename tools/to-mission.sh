@@ -22,8 +22,9 @@ mkdir -p "$out/data"
 : > "$out/input.txt"
 log="$out/log.txt"
 export GU_BACKGROUND=1 SDL_AUDIODRIVER=dummy GU_INPUT_LIVE="$out/input.txt"
-# Metal performance HUD (FPS, frame time) in the window, for whoever watches.
-export MTL_HUD_ENABLED=${MTL_HUD_ENABLED:-1}
+# Metal's performance HUD in the window: 1 to turn on. Off, as it crashes the
+# game on macOS 27 (in libMTLHud, at startup); GU_FPS_REPORT logs the rates.
+export MTL_HUD_ENABLED=${MTL_HUD_ENABLED:-0}
 export XDG_DATA_HOME="$out/data"
 "${GU_EXE:-$here/out/build/release/gettingup}" --game-dir "$game" > "$log" 2>&1 &
 pid=$!

@@ -15,7 +15,6 @@ public struct GameSettings: Codable, Equatable {
     public var subtitles = false
     public var cutsceneBars = false
     public var prompts = Prompts.automatic
-    public var showFrameRate = false
 
     public init() {}
 
@@ -30,7 +29,6 @@ public struct GameSettings: Codable, Equatable {
         subtitles = get(.subtitles, d.subtitles)
         cutsceneBars = get(.cutsceneBars, d.cutsceneBars)
         prompts = get(.prompts, d.prompts)
-        showFrameRate = get(.showFrameRate, d.showFrameRate)
     }
 
     public static func load(_ url: URL) -> GameSettings {
@@ -57,7 +55,6 @@ public struct GameSettings: Codable, Equatable {
         if cutsceneBars { e["GU_CUTSCENE_BARS"] = "1" }
         if prompts != .automatic { e["GU_GLYPHS"] = prompts.rawValue }
         if subtitles { e["GU_VARS"] = "subtitles=true" }
-        if showFrameRate { e["MTL_HUD_ENABLED"] = "1" }
         return e
     }
 }
