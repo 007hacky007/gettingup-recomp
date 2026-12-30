@@ -7,6 +7,7 @@
 # frame every few seconds, and reports a crash or hang.
 #
 #   tools/to-mission.sh <name> [play seconds]    (window visible; GU_HIDDEN=1 hides it)
+#   GU_EXE=<gettingup> runs another build, e.g. the one the launcher made.
 #
 # run/<name>/: log.txt, shot_NNN.png, data/ (a fresh user data dir).
 set -u
@@ -24,7 +25,7 @@ export GU_BACKGROUND=1 SDL_AUDIODRIVER=dummy GU_INPUT_LIVE="$out/input.txt"
 # Metal performance HUD (FPS, frame time) in the window, for whoever watches.
 export MTL_HUD_ENABLED=${MTL_HUD_ENABLED:-1}
 export XDG_DATA_HOME="$out/data"
-"$here/out/build/release/gettingup" --game-dir "$game" > "$log" 2>&1 &
+"${GU_EXE:-$here/out/build/release/gettingup}" --game-dir "$game" > "$log" 2>&1 &
 pid=$!
 echo "$pid" > "$out/pid"
 

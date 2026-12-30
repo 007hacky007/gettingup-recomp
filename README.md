@@ -1,5 +1,53 @@
 # Marc Ecko's Getting Up, recompiled for Mac, iPad, iPhone and Apple TV
 
+> This is a fork of [Awis13/gettingup-recomp](https://github.com/Awis13/gettingup-recomp),
+> whose author did the port itself. The fork adds, for the Mac:
+>
+> - **a launcher that sets the game up**: choose your disc image and it does
+>   the rest, no Terminal;
+> - **the original PC DVD** (`.iso`) as a source, next to the Steam release;
+> - **upscaled textures**: the game's own, redrawn four times as sharp by an
+>   AI model on your Mac.
+
+![The launcher](docs/launcher.png)
+
+## The launcher
+
+1. Open **Getting Up** and drop your disc image on it (or a folder with the
+   installed game). Apple's command line tools are needed; if they are
+   missing, the launcher offers to install them.
+2. It unpacks the game, translates its code and compiles it for your Mac.
+   This happens once and takes several minutes. Your copy is only read.
+3. Choose the picture settings and press **Play**.
+
+**Make Them** next to *Upscaled textures* starts the upscaler. It takes up to
+an hour or so, and can be stopped and continued. The checkbox
+switches between the upscaled and the original textures.
+
+| Works | Checked with |
+|---|---|
+| PC DVD, English (volume `GETTING_UP`) | `MEGUCUP.DAT` (the disc's name for `GettingUp.exe`) SHA-256 `e2f4aac494617d31...` |
+| Steam | `GettingUp.exe` SHA-256 `55e9e2cf87b862b0...` (by its published hash; not tried in this fork) |
+
+Everything it makes is in `~/Library/Application Support/Getting Up`; saves
+are in `~/Library/Application Support/gu`, as with the builds below.
+
+To make the launcher app yourself (no game needed; it contains none of it):
+
+```bash
+tools/get_x86recomp.sh        # vendor/x86recomp: pinned, with patches/x86recomp
+tools/apple_deps.sh macos     # SDL3, FFmpeg, glslang, SPIRV-Cross for macOS 14 and later
+tools/make_launcher.sh        # out/launcher/Getting Up.app
+```
+
+It also works without its window:
+`"Getting Up.app/Contents/MacOS/Getting Up" --install game.iso` (then
+`--textures`, `--play`).
+
+---
+
+The rest is about building by hand, and about the other devices.
+
 A native port of the PC game **Marc Ecko's Getting Up: Contents Under
 Pressure** (2006) made by statically recompiling the game's own x86 code with
 [x86recomp](https://github.com/JTM-rootstorm/x86recomp). The EXE and the
@@ -42,9 +90,8 @@ and the menus show the connected pad's buttons.
 ## Build for the Mac
 
 ```bash
-git clone https://github.com/Awis13/gettingup-recomp && cd gettingup-recomp
-git clone --branch gettingup https://github.com/Awis13/x86recomp vendor/x86recomp
-git -C vendor/x86recomp checkout "$(cut -d' ' -f2 X86RECOMP)"
+git clone https://github.com/007hacky007/gettingup-recomp && cd gettingup-recomp
+tools/get_x86recomp.sh
 export GU_GAME_DIR="/path/to/Marc Ecko's Getting Up 2"
 
 cmake --preset release && cmake --build --preset release   # the lifter and runtime
@@ -118,9 +165,32 @@ environment):
 | `GU_CUTSCENE_BARS=1` | the cutscene letterbox on wide screens |
 | `GU_WIDE_UI=0`, `GU_PILLARBOXES=0` | the 2D interface stretched, no side bars |
 | `GU_DEBUGTEXT=1`, `GU_PROFILER=1` | the engine's on-screen warnings and profiler |
+| `GU_TEXTURE_PACK=file` | upscaled textures (below) |
 | `GU_VARS="name=value;..."` | more engine settings (`vars_pc.cfg` syntax) |
 | `GU_FPS_REPORT=s` | log the frame rate, frame times and memory every `s` seconds |
 | `GU_HITCH=ms`, `GU_SLOW_HLE=ms` | log frames, and system calls, that take longer |
+
+## Upscaled textures
+
+`tools/hdtex` makes the pack that `GU_TEXTURE_PACK` names:
+
+```bash
+cmake -S tools/hdtex -B out/build/hdtex -G Ninja && cmake --build out/build/hdtex
+out/build/hdtex/hdtex build --game "$GU_GAME_DIR" --out textures.pack \
+  --runner <realesrgan-ncnn-vulkan> --models <folder with realesr-general-x4v3.param and .bin>
+```
+
+`tools/make_launcher.sh` shows where both come from; `convert_model.py` turns
+the model's published file into the runner's format.
+
+Each `.st` texture is enlarged 4x (to 2048 at most), its transparency apart
+from its colour. The model takes fine grain (concrete, asphalt) for noise and
+smooths it away, so what the original has over the result is put back where
+the result is smooth, but not at edges, where it would bring the pixel steps
+back. The pack stores ASTC 6x6 with mip levels. The renderer looks each
+texture up by a hash of what the game uploads (x86recomp's
+`gfx/texture_pack`); one it does not know, or that the game changes, stays
+the game's own.
 
 ## How it works
 
