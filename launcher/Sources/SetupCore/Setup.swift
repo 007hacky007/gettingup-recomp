@@ -13,6 +13,18 @@ public enum Step: Int, CaseIterable, Sendable {
         case .finish: "Put the game together"
         }
     }
+
+    /// Its share of the time all of them take, roughly.
+    var share: Double {
+        switch self {
+        case .disc: 0.03
+        case .files: 0.10
+        case .check: 0.01
+        case .translate: 0.15
+        case .compile: 0.69
+        case .finish: 0.02
+        }
+    }
 }
 
 /// `fraction` is of the step; nil while its length is not known.
@@ -23,6 +35,11 @@ public struct SetupStatus: Equatable, Sendable {
     public init(step: Step, fraction: Double?) {
         self.step = step
         self.fraction = fraction
+    }
+
+    /// How much of the whole setup is done.
+    public var overall: Double {
+        Step.allCases.prefix { $0 != step }.reduce(0) { $0 + $1.share } + step.share * (fraction ?? 0)
     }
 }
 
@@ -44,6 +61,7 @@ public struct Setup {
 
     /// `source`: the disc image, the disc itself (its folder), or an installed copy.
     public func install(from source: URL) throws {
+        log.write("setting up from \(source.lastPathComponent)")
         try fm.createDirectory(at: places.data, withIntermediateDirectories: true)
         try? fm.removeItem(at: places.temporary)
         defer { try? fm.removeItem(at: places.temporary) }

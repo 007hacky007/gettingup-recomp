@@ -11,8 +11,8 @@ final class LauncherModel: ObservableObject {
 
     let places = Places.standard()
     @Published var state: InstallState
-    @Published var progress: SetupStatus?            // while the game is being set up
-    @Published var textures: (done: Int, total: Int)?  // while textures are being upscaled
+    @Published var progress: SetupStatus? { didSet { showInDock() } }            // while the game is being set up
+    @Published var textures: (done: Int, total: Int)? { didSet { showInDock() } }  // while textures are being upscaled
     @Published var hasTextures: Bool
     @Published var hasPartTextures: Bool
     @Published var hasCompiler = CompilerTools.installed
@@ -32,6 +32,11 @@ final class LauncherModel: ObservableObject {
     }
 
     var isBusy: Bool { progress != nil || textures != nil }
+
+    private let dock = DockProgress()
+    private func showInDock() {
+        dock.show(progress?.overall ?? textures.map { $0.total > 0 ? Double($0.done) / Double($0.total) : 0 })
+    }
 
     func refresh() {
         hasCompiler = CompilerTools.installed
@@ -79,8 +84,7 @@ final class LauncherModel: ObservableObject {
         texturesCancel = cancel
         textures = (0, 0)
         run("Upscaling the textures") {
-            let log = Log(places.setupLog.deletingLastPathComponent().appendingPathComponent("textures.log"))
-            try Setup(places: places, cancel: cancel, log: log).upscale { done, total in
+            try Setup(places: places, cancel: cancel, log: Log(places.texturesLog)).upscale { done, total in
                 Task { @MainActor in if self.texturesCancel === cancel { self.textures = (done, total) } }
             }
         } done: { error in

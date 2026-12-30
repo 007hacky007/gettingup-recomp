@@ -65,6 +65,24 @@ final class SetupCoreTests: XCTestCase {
         }
     }
 
+    func testTheLastLogIsKeptUntilThereIsSomethingToWrite() throws {
+        let p = places()
+        try FileManager.default.createDirectory(at: p.setupLog.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("last time".utf8).write(to: p.setupLog)
+        let setup = Setup(places: p)
+        XCTAssertEqual(try String(contentsOf: p.setupLog, encoding: .utf8), "last time")
+        // A new attempt starts a new one, even if it fails at once.
+        XCTAssertThrowsError(try setup.install(from: dir.appendingPathComponent("gone.iso")))
+        XCTAssertEqual(try String(contentsOf: p.setupLog, encoding: .utf8), "setting up from gone.iso\n")
+    }
+
+    func testOverallProgressOnlyGrowsToOne() {
+        let all = Step.allCases.flatMap { s in [nil, 0.5, 1].map { SetupStatus(step: s, fraction: $0).overall } }
+        XCTAssertEqual(all, all.sorted())
+        XCTAssertEqual(all.first!, 0)
+        XCTAssertEqual(all.last!, 1, accuracy: 1e-9)
+    }
+
     func testUnknownExecutableIsNamed() throws {
         let bin = dir.appendingPathComponent("g/_Bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
