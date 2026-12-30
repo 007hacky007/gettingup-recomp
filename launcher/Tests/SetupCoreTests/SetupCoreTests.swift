@@ -31,6 +31,16 @@ final class SetupCoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: p.temporary.path))
     }
 
+    func testAnUnknownDiscIsRefusedBeforeItsArchiveIsParsed() throws {
+        let disc = dir.appendingPathComponent("disc")
+        try FileManager.default.createDirectory(at: disc, withIntermediateDirectories: true)
+        for f in ["data1.cab", "data1.hdr", "MEGUCUP.DAT"] { try Data("x".utf8).write(to: disc.appendingPathComponent(f)) }
+        // places() has no toolkit: reaching unshield would fail with another message.
+        XCTAssertThrowsError(try Setup(places: places()).install(from: disc)) {
+            XCTAssertTrue(($0 as! SetupError).message.contains("does not know"))
+        }
+    }
+
     func testUnknownExecutableIsNamed() throws {
         let bin = dir.appendingPathComponent("g/_Bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)

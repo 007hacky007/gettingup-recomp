@@ -1,4 +1,6 @@
-# unshield 1.6.2 (MIT, LICENSE), vendored unchanged from the release tag archive.
+# unshield 1.6.2 (MIT, LICENSE), vendored from the release tag archive.
+# Changed here (the sums below are the originals'): src/unshield.c (names that leave the output
+# directory are refused, bounded names when listing), lib/helper.c (a path is not used as a format).
 # url: https://github.com/twogood/unshield/archive/refs/tags/1.6.2.tar.gz
 # size: 42833
 # sha256: a937ef596ad94d16e7ed2c8553ad7be305798dcdcfd65ae60210b1e54ab51a2f

@@ -99,8 +99,14 @@ public struct Setup {
     }
 
     private func unpack(disc: URL, into staged: URL) throws {
-        guard let cab = GameFiles.child(disc, "data1.cab"), let exe = GameFiles.child(disc, "MEGUCUP.DAT") else {
+        guard let cab = GameFiles.child(disc, "data1.cab"), let index = GameFiles.child(disc, "data1.hdr"),
+              let exe = GameFiles.child(disc, "MEGUCUP.DAT") else {
             throw SetupError("This is not the PC disc of Marc Ecko's Getting Up.")
+        }
+        // Before anything parses it.
+        let hash = try GameFiles.sha256(index)
+        guard GameFiles.discIndexes.contains(hash) else {
+            throw SetupError("This is a disc of the game this app does not know yet (data1.hdr \(hash.prefix(12))).")
         }
         report(SetupStatus(step: .files, fraction: nil))
         let unshield = places.tool("unshield")

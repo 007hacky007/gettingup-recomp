@@ -362,6 +362,26 @@ static bool handle_parameters(
 	return true;
 }
 
+/* Local change: names in the archive must stay below the output directory. */
+static bool is_safe_path(const char* s)
+{
+  while (*s)
+  {
+    size_t n = strcspn(s, "/\\");
+    if (n == 2 && s[0] == '.' && s[1] == '.')
+      return false;
+    s += n;
+    if (*s)
+      s++;
+  }
+  return true;
+}
+
+static bool is_safe_name(const char* s)
+{
+  return s && s[0] && !strpbrk(s, "/\\") && strcmp(s, ".") != 0 && strcmp(s, "..") != 0;
+}
+
 static bool extract_file(Unshield* unshield, const char* prefix, int index)
 {
   bool success;
@@ -391,6 +411,13 @@ static bool extract_file(Unshield* unshield, const char* prefix, int index)
     success=false;
     goto exit;
   }
+  if (dirname == NULL || filename == NULL)
+  {
+    fprintf(stderr,"Unable to allocate memory.");
+    success=false;
+    goto exit;
+  }
+  filename[0] = '\0';  /* nothing to unlink yet */
 
 
   if(strlen(output_directory) < path_max-1)
@@ -484,10 +511,24 @@ static bool extract_file(Unshield* unshield, const char* prefix, int index)
     strcat(dirname, "/");
 #endif
 
+  if (!is_safe_path(dirname + strlen(output_directory)) ||
+      !is_safe_name(unshield_file_name(unshield, index)))
+  {
+    fprintf(stderr, "Refused: the archive names a file outside the output directory\n");
+    success = false;
+    goto exit;
+  }
+
   make_sure_directory_exists(dirname);
 
-  snprintf(filename, path_max, "%s%s", 
-      dirname, unshield_file_name(unshield, index));
+  if (snprintf(filename, path_max, "%s%s",
+      dirname, unshield_file_name(unshield, index)) >= path_max)
+  {
+    fprintf(stderr, "\nFile name exceeds maximum path length.\n");
+    filename[0] = '\0';
+    success = false;
+    goto exit;
+  }
 
   for (p = filename + strlen(dirname); *p != '\0'; p++)
   {
@@ -508,6 +549,13 @@ static bool extract_file(Unshield* unshield, const char* prefix, int index)
     goto exit;
   }
 #endif
+
+  if (!is_safe_name(filename + strlen(dirname)))
+  {
+    filename[0] = '\0';
+    success = false;
+    goto exit;
+  }
 
 #ifdef __GLIBC__
   /* use GNU extension to return non-existing files to real_output_directory */
@@ -546,7 +594,8 @@ exit:
     fprintf(stderr, "Failed to extract file '%s'.%s\n",
         unshield_file_name(unshield, index),
         (log_level < 3) ? "Run unshield again with -D 3 for more information." : "");
-    unlink(filename);
+    if (filename && filename[0])
+      unlink(filename);
     exit_status = 1;
   }
   free(real_filename);
@@ -688,16 +737,18 @@ static int list_files_helper(Unshield* unshield, const char* prefix, int first, 
     {
       valid_count++;
 
-      if (prefix && prefix[0])
       {
-        strcpy(dirname, prefix);
-        strcat(dirname, "\\");
+        const bool has_prefix = prefix && prefix[0];
+        const char* name = unshield_directory_name(unshield, unshield_file_directory(unshield, i));
+        int n = snprintf(dirname, sizeof(dirname) - 1, "%s%s%s", has_prefix ? prefix : "",
+            has_prefix ? "\\" : "", name ? name : "");
+        if (n < 0 || (size_t)n >= sizeof(dirname) - 1)
+        {
+          fprintf(stderr, "Directory name too long\n");
+          exit_status = 1;
+          continue;
+        }
       }
-      else
-        dirname[0] = '\0';
-
-      strcat(dirname,
-          unshield_directory_name(unshield, unshield_file_directory(unshield, i)));
 
 #if 0
       for (p = dirname + strlen(output_directory); *p != '\0'; p++)
@@ -705,7 +756,7 @@ static int list_files_helper(Unshield* unshield, const char* prefix, int first, 
           *p = '/';
 #endif
 
-      if (dirname[strlen(dirname)-1] != '\\')
+      if (!dirname[0] || dirname[strlen(dirname)-1] != '\\')
         strcat(dirname, "\\");
 
       printf(" %8" SIZE_FORMAT "  %s%s\n",

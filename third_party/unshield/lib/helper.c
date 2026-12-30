@@ -70,7 +70,9 @@ static char* get_filename(Unshield* unshield, int index, const char* suffix) {
             goto exit;
         }
 
-        if (snprintf(filename, path_max, unshield->filename_pattern, index, suffix) >= path_max) {
+        /* Local change: the path in the pattern is not a format (it may hold a '%'). */
+        size_t prefix = strlen(unshield->filename_pattern) - strlen("%i.%s");
+        if (snprintf(filename, path_max, "%.*s%i.%s", (int)prefix, unshield->filename_pattern, index, suffix) >= path_max) {
             unshield_error("Pathname exceeds system limits.\n");
             goto exit;
         }

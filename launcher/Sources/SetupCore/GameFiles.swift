@@ -8,13 +8,23 @@ public enum GameFiles {
         "e2f4aac494617d3136d64ae54af2cb294d92dfc24e30fcba8ff6ec8ba8ecc995": "PC DVD",
         "55e9e2cf87b862b044f9f1f6d36a2fdd27d28aff5efafd079d1ea5e566dfca81": "Steam",
     ]
-    /// The engine's DLLs, by link time and image size: the same in both.
-    static let modules: [(name: String, linked: UInt32, size: UInt32)] = [
-        ("GCore.dll", 0x43DA_D528, 0x536000),
-        ("g_Rhapsody.sgl", 0x43DA_D5E9, 0x345000),
-        ("GScript_Rhapsody.dll", 0x43DA_D61A, 0x26F000),
+    /// The installer archive's index (data1.hdr): what unshield parses, and the names it writes to.
+    static let discIndexes: Set = ["59f161044ed6d418414b2fd8bd2cde47971940867c80676eb798ab05e653546b"]
+
+    struct Module {
+        let name: String, sha256: String, linked: UInt32, size: UInt32
+        /// Known to be the same file in Steam's release (the port's author published its hash).
+        var sameOnSteam = false
+    }
+    /// The DLLs that are translated with it: the PC DVD's. Steam's were linked at the same time and have the same
+    /// size; where their hash is not known, that is what is checked.
+    static let modules = [
+        Module(name: "GCore.dll", sha256: "dac63a65f201320679fd060c82858e244816b2a16ae64e68b0776b7e9fc368b6", linked: 0x43DA_D528, size: 0x536000, sameOnSteam: true),
+        Module(name: "g_Rhapsody.sgl", sha256: "3cc4496c8d14d292a0e661585b2a007a7bd574522d7970421b67daf9246f107c", linked: 0x43DA_D5E9, size: 0x345000),
+        Module(name: "GScript_Rhapsody.dll", sha256: "07ca7bb8ce55d6e73d319ddcc22c5e5bea02146ef55804bc8aeabebfe994e5ed", linked: 0x43DA_D61A, size: 0x26F000),
+        Module(name: "msvcr71.dll", sha256: "8094af5ee310714caebccaeee7769ffb08048503ba478b879edfef5f1a24fefe", linked: 0x3E56_1EAC, size: 0x56000),
+        Module(name: "msvcp71.dll", sha256: "df96156f6a548fd6fe5672918de5ae4509d3c810a57bffd2a91de45a3ed5b23b", linked: 0x3E77_EEBB, size: 0x7B000),
     ]
-    static let runtime = ["msvcr71.dll", "msvcp71.dll"]
 
     static func sha256(_ url: URL) throws -> String {
         let f = try FileHandle(forReadingFrom: url)
@@ -44,10 +54,11 @@ public enum GameFiles {
             throw SetupError("This is another version of the game (GettingUp.exe \(hash.prefix(12))). The PC DVD and the Steam version work.")
         }
         for m in modules {
-            guard let id = peIdentity(bin.appendingPathComponent(m.name)) else { throw SetupError("\(m.name) is missing or damaged.") }
-            guard id.linked == m.linked, id.size == m.size else { throw SetupError("\(m.name) is from another version of the game.") }
+            let file = bin.appendingPathComponent(m.name)
+            guard let id = peIdentity(file) else { throw SetupError("\(m.name) is missing or damaged.") }
+            let same = release == "PC DVD" || m.sameOnSteam ? try sha256(file) == m.sha256 : id.linked == m.linked && id.size == m.size
+            guard same else { throw SetupError("\(m.name) is changed or from another version of the game.") }
         }
-        for name in runtime where !fm.fileExists(atPath: bin.appendingPathComponent(name).path) { throw SetupError("\(name) is missing.") }
         for name in ["textures", "Levels", "Movies", "Interfc", "default_pc.cfg"]
         where !fm.fileExists(atPath: game.appendingPathComponent("engine/" + name).path) {
             throw SetupError("The game's data is incomplete: engine/\(name) is missing.")
