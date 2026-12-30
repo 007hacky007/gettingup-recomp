@@ -95,7 +95,7 @@ static bool unshield_create_filename_pattern(Unshield* unshield, const char* fil
   
   if (unshield && filename)
   {
-    char pattern[256];
+    char pattern[4096];
     char* prefix = strdup(filename);
     char* p = unshield_get_last_path_separator(prefix);
     if (!p)
@@ -110,8 +110,11 @@ static bool unshield_create_filename_pattern(Unshield* unshield, const char* fil
       }
     }
 
-    snprintf(pattern, sizeof(pattern), "%s%%i.%%s", prefix);
+    /* Local change: a path that does not fit is an error, not another path. */
+    int length = snprintf(pattern, sizeof(pattern), "%s%%i.%%s", prefix);
     free(prefix);
+    if (length < 0 || (size_t)length >= sizeof(pattern))
+      return false;
 
     FREE(unshield->filename_pattern);
     unshield->filename_pattern = strdup(pattern);

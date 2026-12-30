@@ -193,7 +193,7 @@ public struct Setup {
         return a + ["--out", out.path]
     }
 
-    private func compile(_ sources: [URL], include: [URL], into objects: URL) throws -> [URL] {
+    func compile(_ sources: [URL], include: [URL], into objects: URL) throws -> [URL] {
         let flags = try String(contentsOf: places.toolkit.appendingPathComponent("cxxflags"), encoding: .utf8)
             .split(whereSeparator: \.isWhitespace).map(String.init)
         // What an object depends on besides its source: the flags, the headers, the compiler.
@@ -209,7 +209,7 @@ public struct Setup {
         // Biggest first, so that the last ones are short.
         let order = sources.sorted { (try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 > (try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
         let lock = NSLock()
-        var next = 0, finished = 0, made: [URL] = [], failure: Error?
+        var next = 0, made: [URL] = [], failure: Error?
         report(SetupStatus(step: .compile, fraction: 0))
         DispatchQueue.concurrentPerform(iterations: jobs) { _ in
             while true {
@@ -228,12 +228,11 @@ public struct Setup {
                             .require("Compiling \(source.lastPathComponent)", cancel, log)
                         try fm.moveItem(at: part, to: object)
                     }
-                    let n: Int = lock.withLock {
+                    // Reported under the lock: one call at a time, in order.
+                    lock.withLock {
                         made.append(object)
-                        finished += 1
-                        return finished
+                        report(SetupStatus(step: .compile, fraction: Double(made.count) / Double(order.count)))
                     }
-                    report(SetupStatus(step: .compile, fraction: Double(n) / Double(order.count)))
                 } catch {
                     lock.withLock { failure = failure ?? error }
                 }

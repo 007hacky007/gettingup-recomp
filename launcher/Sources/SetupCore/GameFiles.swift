@@ -17,7 +17,8 @@ public enum GameFiles {
         var sameOnSteam = false
     }
     /// The DLLs that are translated with it: the PC DVD's. Steam's were linked at the same time and have the same
-    /// size; where their hash is not known, that is what is checked.
+    /// size; where their hash is not known, that is what is checked. It tells versions apart, not tampering: such a
+    /// copy is as trustworthy as where the player got it.
     static let modules = [
         Module(name: "GCore.dll", sha256: "dac63a65f201320679fd060c82858e244816b2a16ae64e68b0776b7e9fc368b6", linked: 0x43DA_D528, size: 0x536000, sameOnSteam: true),
         Module(name: "g_Rhapsody.sgl", sha256: "3cc4496c8d14d292a0e661585b2a007a7bd574522d7970421b67daf9246f107c", linked: 0x43DA_D5E9, size: 0x345000),

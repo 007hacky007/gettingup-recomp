@@ -41,6 +41,30 @@ final class SetupCoreTests: XCTestCase {
         }
     }
 
+    func testCompilingReportsOneAtATimeAndInOrder() throws {
+        let p = places(), toolkit = p.toolkit, sources = dir.appendingPathComponent("src"), objects = dir.appendingPathComponent("obj")
+        for d in [toolkit, sources, objects] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        try Data("-O0 -std=gnu++20".utf8).write(to: toolkit.appendingPathComponent("cxxflags"))
+        let files = try (0..<120).map { n -> URL in
+            let f = sources.appendingPathComponent("s\(n).cpp")
+            try Data("int f\(n)() { return \(n); }\n".utf8).write(to: f)
+            return f
+        }
+        // The second time all is compiled already, and the reports come at once.
+        for _ in 0..<2 {
+            let lock = NSLock()
+            var inside = 0, overlapped = false, seen: [Double] = []
+            _ = try Setup(places: p, log: Log(nil)) { s in
+                lock.withLock { inside += 1; overlapped = overlapped || inside > 1 }
+                usleep(200)
+                lock.withLock { inside -= 1; seen.append(s.fraction ?? -1) }
+            }.compile(files, include: [sources, sources], into: objects)
+            XCTAssertFalse(overlapped)
+            XCTAssertEqual(seen, seen.sorted())
+            XCTAssertEqual(seen.count, 121)
+        }
+    }
+
     func testUnknownExecutableIsNamed() throws {
         let bin = dir.appendingPathComponent("g/_Bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
