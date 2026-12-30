@@ -1,7 +1,8 @@
 #!/bin/zsh
-# apple_deps.sh [ios|tvos ...]
-# Builds what the iPad/iPhone and Apple TV builds link against, for each
-# platform asked (default both), into $GU_APPLE_BUILD/prefix-<platform>:
+# apple_deps.sh [ios|tvos|macos ...]
+# Builds what the iPad/iPhone and Apple TV builds (and the Mac app that is
+# given to others: preset `macapp`) link against, for each platform asked
+# (default ios and tvos), into $GU_APPLE_BUILD/prefix-<platform>:
 #   SDL3 3.4.18           as a dylib (it goes into the app's Frameworks)
 #   FFmpeg 9.0.2          static, only what the game uses: the MP3 and Bink
 #                         decoders and demuxers, swscale
@@ -38,25 +39,26 @@ for p in $platforms; do
   case $p in
     ios)  system=iOS  sdk=iphoneos  minflag=-miphoneos-version-min=17.0 ;;
     tvos) system=tvOS sdk=appletvos minflag=-mtvos-version-min=17.0 ;;
-    *) echo "unknown platform $p (ios, tvos)" >&2; exit 2 ;;
+    macos) system=Darwin sdk=macosx minflag=-mmacosx-version-min=14.0 ;;
+    *) echo "unknown platform $p (ios, tvos, macos)" >&2; exit 2 ;;
   esac
   prefix=$w/prefix-$p
   cmake_common=(-G Ninja -DCMAKE_SYSTEM_NAME=$system -DCMAKE_OSX_ARCHITECTURES=arm64
-                -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_BUILD_TYPE=Release
+                -DCMAKE_OSX_DEPLOYMENT_TARGET=${minflag#*=} -DCMAKE_BUILD_TYPE=Release
                 -DCMAKE_INSTALL_PREFIX=$prefix)
   echo "== $p: SDL3"
   cmake -S SDL3-3.4.18 -B $w/deps-$p/sdl3 $cmake_common -DSDL_SHARED=ON -DSDL_STATIC=OFF \
         -DSDL_TEST_LIBRARY=OFF -DSDL_EXAMPLES=OFF > $w/deps-$p-sdl3.log
-  cmake --build $w/deps-$p/sdl3 >> $w/deps-$p-sdl3.log && cmake --install $w/deps-$p/sdl3 > /dev/null
+  cmake --build $w/deps-$p/sdl3 -j ${GU_JOBS:-$(sysctl -n hw.ncpu)} >> $w/deps-$p-sdl3.log && cmake --install $w/deps-$p/sdl3 > /dev/null
 
   echo "== $p: glslang, SPIRV-Cross"
   cmake -S glslang -B $w/deps-$p/glslang $cmake_common -DBUILD_SHARED_LIBS=OFF \
         -DENABLE_GLSLANG_BINARIES=OFF -DENABLE_OPT=OFF -DGLSLANG_TESTS=OFF -DBUILD_EXTERNAL=OFF \
         -DENABLE_HLSL=ON > $w/deps-$p-glslang.log
-  cmake --build $w/deps-$p/glslang >> $w/deps-$p-glslang.log && cmake --install $w/deps-$p/glslang > /dev/null
+  cmake --build $w/deps-$p/glslang -j ${GU_JOBS:-$(sysctl -n hw.ncpu)} >> $w/deps-$p-glslang.log && cmake --install $w/deps-$p/glslang > /dev/null
   cmake -S spirv-cross -B $w/deps-$p/spvc $cmake_common -DSPIRV_CROSS_CLI=OFF \
         -DSPIRV_CROSS_ENABLE_TESTS=OFF -DSPIRV_CROSS_SHARED=OFF > $w/deps-$p-spvc.log
-  cmake --build $w/deps-$p/spvc >> $w/deps-$p-spvc.log && cmake --install $w/deps-$p/spvc > /dev/null
+  cmake --build $w/deps-$p/spvc -j ${GU_JOBS:-$(sysctl -n hw.ncpu)} >> $w/deps-$p-spvc.log && cmake --install $w/deps-$p/spvc > /dev/null
 
   echo "== $p: FFmpeg"
   mkdir -p $w/deps-$p/ffmpeg
@@ -69,6 +71,6 @@ for p in $platforms; do
      --enable-swscale --enable-decoder=mp3,mp3float,bink,binkaudio_rdft,binkaudio_dct \
      --enable-parser=mpegaudio --enable-demuxer=bink,mp3 --enable-protocol=file --disable-asm \
      > $w/deps-$p-ffmpeg.log &&
-   make -j"$(sysctl -n hw.ncpu)" >> $w/deps-$p-ffmpeg.log && make install > /dev/null)
+   make -j"${GU_JOBS:-$(sysctl -n hw.ncpu)}" >> $w/deps-$p-ffmpeg.log && make install > /dev/null)
   echo "== $p: done -> $prefix"
 done

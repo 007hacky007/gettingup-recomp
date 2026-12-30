@@ -20,6 +20,23 @@
       }
     },
     {
+      "name": "macapp",
+      "displayName": "The Mac app given to others (tools/apple_deps.sh macos first)",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/out/build/macapp",
+      "environment": {
+        "PKG_CONFIG_LIBDIR": "${sourceDir}/out/apple/prefix-macos/lib/pkgconfig"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/out/apple/prefix-macos",
+        "RECOMP_LLVM_DEMANGLE_SRC": "${sourceDir}/out/apple/src/llvm-demangle",
+        "RECOMP_LLVM_ROOT": "/opt/homebrew/opt/llvm@22"
+      }
+    },
+    {
       "name": "iphoneos",
       "displayName": "iOS (tools/apple_deps.sh first)",
       "generator": "Ninja",
@@ -68,6 +85,10 @@
     {
       "name": "release",
       "configurePreset": "release"
+    },
+    {
+      "name": "macapp",
+      "configurePreset": "macapp"
     },
     {
       "name": "iphoneos",

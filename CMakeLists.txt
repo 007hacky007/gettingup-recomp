@@ -27,8 +27,12 @@ add_subdirectory("${X86RECOMP_DIR}" x86recomp)
 # The game: runtime + HLE + lifted code (generated/, produced by
 # recomp_lift from the user's own install; see README.md).
 recomp_add_lifted(gu_lifted "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+# This project's own part, apart from the game's code: the launcher app
+# (tools/make_launcher.sh) carries it compiled.
+add_library(gu_port OBJECT src/main.cpp src/widescreen.cpp src/polish.cpp src/pad_glyphs.cpp)
+target_link_libraries(gu_port PRIVATE recomp_runtime recomp_xinput)
 if(TARGET gu_lifted)
-  add_executable(gettingup src/main.cpp src/widescreen.cpp src/polish.cpp src/pad_glyphs.cpp $<TARGET_OBJECTS:gu_lifted>)
+  add_executable(gettingup $<TARGET_OBJECTS:gu_port> $<TARGET_OBJECTS:gu_lifted>)
   if(RECOMP_IOS)
     # The .app with its Info.plist; tools/ios_bundle.sh adds the game files,
     # the runtime dylibs (Frameworks/), the icon, and signs it.
