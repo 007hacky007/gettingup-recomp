@@ -92,17 +92,22 @@ struct Command {
     }
 }
 
+/// A new log, replacing the last one at the first line written: until then that one is kept.
 public final class Log: @unchecked Sendable {
     private let lock = NSLock()
+    private var url: URL?
     private var handle: FileHandle?
 
-    public init(_ url: URL?) {
-        guard let url else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: url.path, contents: nil)
-        handle = try? FileHandle(forWritingTo: url)
-    }
+    public init(_ url: URL?) { self.url = url }
     public func write(_ s: String) {
-        lock.withLock { try? handle?.write(contentsOf: Data((s + "\n").utf8)) }
+        lock.withLock {
+            if let url {
+                self.url = nil
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                FileManager.default.createFile(atPath: url.path, contents: nil)
+                handle = try? FileHandle(forWritingTo: url)
+            }
+            try? handle?.write(contentsOf: Data((s + "\n").utf8))
+        }
     }
 }

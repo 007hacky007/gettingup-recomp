@@ -24,7 +24,7 @@ enum Main {
                 guard args.count == 2 else { throw SetupError("usage: --install <disc image or folder>") }
                 try setup.install(from: URL(fileURLWithPath: args[1]))
             case "--build": try setup.build()
-            case "--textures": try setup.upscale { print("textures \($0) of \($1)") }
+            case "--textures": try Setup(places: places, log: Log(places.texturesLog)).upscale { print("textures \($0) of \($1)") }
             case "--play":
                 guard places.state == .ready else { throw SetupError("The game is not set up yet.") }
                 let p = places.gameProcess(GameSettings.load(places.settings))

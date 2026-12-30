@@ -32,6 +32,7 @@ public struct Places: Sendable {
     public var settings: URL { data.appendingPathComponent("settings.json") }
     public var stamp: URL { data.appendingPathComponent("engine.stamp") }
     public var setupLog: URL { logs.appendingPathComponent("setup.log") }
+    public var texturesLog: URL { logs.appendingPathComponent("textures.log") }
     public var gameLog: URL { logs.appendingPathComponent("game.log") }
     var logs: URL { data.appendingPathComponent("logs") }
 
