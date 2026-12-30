@@ -16,3 +16,7 @@ vendor/
 # Machine paths (iOS SDK, dependency prefixes).
 CMakeUserPresets.json
 tools/local.env
+
+# Swift package builds.
+launcher/.build/
+launcher/.swiftpm/

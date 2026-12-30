@@ -1,0 +1,475 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 598306b..1aa7b5f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -212,6 +212,7 @@ add_library(recomp_gfx SHARED
+   src/runtime/gfx/format.cpp
+   src/runtime/gfx/device.cpp
+   src/runtime/gfx/gpu_device.cpp
++  src/runtime/gfx/texture_pack.cpp
+   src/runtime/gfx/shader_compile.cpp)
+ target_include_directories(recomp_gfx PUBLIC src)
+ target_compile_features(recomp_gfx PUBLIC cxx_std_20)
+@@ -350,10 +351,11 @@ add_library(recomp_sdl2 SHARED src/runtime/hle/sdl2.cpp src/runtime/hle/sdl2_vid
+ target_link_libraries(recomp_sdl2 PUBLIC recomp_runtime SDL3::SDL3)
+ 
+ add_library(recomp_dbghelp SHARED src/runtime/hle/dbghelp.cpp)
+-if(RECOMP_IOS)
+-  # The host's libLLVMDemangle.a is built for macOS: its sources (the same
+-  # LLVM release, llvm/lib/Demangle) are built here instead.
+-  set(RECOMP_LLVM_DEMANGLE_SRC "" CACHE PATH "llvm/lib/Demangle sources (iOS builds)")
++set(RECOMP_LLVM_DEMANGLE_SRC "" CACHE PATH
++    "llvm/lib/Demangle sources (iOS, or a macOS build for older systems than this one)")
++if(RECOMP_IOS OR RECOMP_LLVM_DEMANGLE_SRC)
++  # The host's libLLVMDemangle.a is built for this macOS: its sources (the
++  # same LLVM release, llvm/lib/Demangle) are built here instead.
+   file(GLOB _demangle "${RECOMP_LLVM_DEMANGLE_SRC}/*.cpp")
+   if(NOT _demangle)
+     message(FATAL_ERROR "set RECOMP_LLVM_DEMANGLE_SRC to LLVM's lib/Demangle sources")
+diff --git a/src/runtime/gfx/device.h b/src/runtime/gfx/device.h
+index 37ac29c..7cc8f1b 100644
+--- a/src/runtime/gfx/device.h
++++ b/src/runtime/gfx/device.h
+@@ -259,6 +259,10 @@ class Device {
+   // dir/tex_<w>x<h>_<hash>.bmp (A8R8G8B8, alpha kept), once per content:
+   // the game's own art, e.g. for app icons.
+   virtual void DumpTexturesTo(const std::string& dir) { (void)dir; }
++  // Replacement textures, e.g. upscaled ones (texture_pack.h). A texture
++  // whose top level is uploaded whole with contents the pack knows is
++  // drawn with the pack's version, mipmapped, until its contents change.
++  virtual void UseTexturePack(const std::string& path) { (void)path; }
+ 
+   // ---- programmable pipeline. A shader from the HLSL translation (null
+   // on failure); render states (blend, depth, stencil, cull, colour
+diff --git a/src/runtime/gfx/gpu_device.cpp b/src/runtime/gfx/gpu_device.cpp
+index 872f942..9885a96 100644
+--- a/src/runtime/gfx/gpu_device.cpp
++++ b/src/runtime/gfx/gpu_device.cpp
+@@ -37,6 +37,7 @@
+ 
+ #include "runtime/gfx/device.h"
+ #include "runtime/gfx/shader_compile.h"
++#include "runtime/gfx/texture_pack.h"
+ #include "runtime/log.h"
+ 
+ // kFfVert and kFfFrag, built from shaders/ff.*: MSL source on macOS,
+@@ -427,7 +428,10 @@ class GpuDevice final : public Device {
+     for (auto& [k, p] : shader_pipelines_) SDL_ReleaseGPUGraphicsPipeline(dev_, p);
+     for (auto& [id, sh] : shaders_) SDL_ReleaseGPUShader(dev_, sh.sh);
+     for (auto& [k, s] : samplers_) SDL_ReleaseGPUSampler(dev_, s);
+-    for (auto& [id, t] : textures_) SDL_ReleaseGPUTexture(dev_, t.tex);
++    for (auto& [id, t] : textures_) {
++      SDL_ReleaseGPUTexture(dev_, t.tex);
++      if (t.hd) SDL_ReleaseGPUTexture(dev_, t.hd);
++    }
+     for (auto& [id, d] : depths_) SDL_ReleaseGPUTexture(dev_, d.tex);
+     for (SDL_GPUTexture* t : {backbuffer_, front_, dummy_, dummy_2d_, dummy_cube_, dummy_3d_,
+                               smaa_area_, smaa_search_, smaa_edges_, smaa_blend_})
+@@ -530,6 +534,7 @@ class GpuDevice final : public Device {
+     auto it = textures_.find(id);
+     if (it == textures_.end()) return;
+     if (Pending(it->second.tex)) Flush();
++    DropReplacement(it->second);
+     bool bound = current_color_ == id;
+     if (current_color_ == id) current_color_ = 0, current_level_ = 0;
+     for (ColorTarget& e : current_extra_)
+@@ -550,6 +555,7 @@ class GpuDevice final : public Device {
+     int w = c.right - c.left, h = c.bottom - c.top;
+     if (w <= 0 || h <= 0) return;
+     if (Pending(it->second.tex)) Flush();
++    DropReplacement(it->second);
+     MakeRoomForUpload(size_t(w) * h * 4);
+     std::vector<uint32_t> px(size_t(w) * h, argb);
+     QueueUpload(it->second.tex, 0, c.left, c.top, w, h, px.data(), uint32_t(w) * 4,
+@@ -562,7 +568,7 @@ class GpuDevice final : public Device {
+     std::lock_guard<std::recursive_mutex> l(mu_);
+     auto it = textures_.find(id);
+     if (it == textures_.end() || level < 0 || level >= it->second.levels) return;
+-    const Tex& t = it->second;
++    Tex& t = it->second;
+     int lw = std::max(1, t.w >> level), lh = std::max(1, t.h >> level);
+     Rect c = Clip(r, lw, lh);
+     int w = c.right - c.left, h = c.bottom - c.top;
+@@ -574,6 +580,7 @@ class GpuDevice final : public Device {
+                           : size_t(w) * h * (IsFloat(t.fmt) ? BitsPerPixel(t.fmt) / 8 : 4));
+     const uint8_t* s = static_cast<const uint8_t*>(src);
+     const bool whole = level == 0 && c.left == 0 && c.top == 0 && w == lw && h == lh;
++    if (pack_ && level == 0) Replace(t, whole ? s : nullptr, pitch);
+     if (!dump_dir_.empty() && whole && !IsFloat(t.fmt)) {
+       std::vector<uint32_t> px(size_t(w) * h);
+       if (IsCompressed(t.fmt))
+@@ -1355,10 +1362,10 @@ void r_color0(inout vec4 c) {
+                                                                    : dummy_2d_;
+       sc.tex[r] = dummy;
+       auto it = textures_.find(d.textures[r]);
++      SamplerKey sk = D3D9Sampler(d.sampler_states ? d.sampler_states[r] : nullptr);
+       if (it != textures_.end() && it->second.cube == (want == hlsl::ParamType::SamplerCube) &&
+           want != hlsl::ParamType::Sampler3D)
+-        sc.tex[r] = it->second.tex;
+-      SamplerKey sk = D3D9Sampler(d.sampler_states ? d.sampler_states[r] : nullptr);
++        sc.tex[r] = Sampled(it->second, &sk);
+ #if defined(__APPLE__)
+       sk.lod_bias = 0;  // in the shader (R_BIAS)
+ #endif
+@@ -1417,6 +1424,17 @@ void r_color0(inout vec4 c) {
+     if (s) SDL_DestroySurface(s);
+   }
+ 
++  void UseTexturePack(const std::string& path) override {
++    std::lock_guard<std::recursive_mutex> l(mu_);
++    if (!SDL_GPUTextureSupportsFormat(dev_, SDL_GPU_TEXTUREFORMAT_ASTC_6x6_UNORM,
++                                      SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
++      WarnF("gfx: no ASTC sampling on this GPU: texture pack not used\n");
++      return;
++    }
++    pack_ = TexturePack::Open(path);
++    if (pack_) std::fprintf(stderr, "gfx: texture pack: %u textures\n", pack_->count());
++  }
++
+   void DecodeDxtOnUpload() override {
+     std::lock_guard<std::recursive_mutex> l(mu_);
+     if (!textures_.empty()) return;  // those already made keep their format
+@@ -1437,6 +1455,7 @@ void r_color0(inout vec4 c) {
+     Format fmt = Format::Unknown;
+     bool rt = false;
+     bool cube = false;
++    SDL_GPUTexture* hd = nullptr;  // its replacement from the texture pack
+   };
+   struct Depth {
+     SDL_GPUTexture* tex = nullptr;
+@@ -1678,6 +1697,101 @@ void r_color0(inout vec4 c) {
+     return false;
+   }
+ 
++  // ---- the texture pack
++
++  void DropReplacement(Tex& t) {
++    if (!t.hd) return;
++    if (Pending(t.hd)) Flush();
++    SDL_ReleaseGPUTexture(dev_, t.hd);
++    t.hd = nullptr;
++  }
++
++  // After an upload to the top level: `src` is all of it, or null if only a
++  // part changed (then the contents are the game's own from now on).
++  void Replace(Tex& t, const uint8_t* src, uint32_t pitch) {
++    const texpack::Entry* e = nullptr;
++    if (src && !t.rt && !t.cube) {
++      int cls = -1;
++      switch (t.fmt) {
++        case Format::A8R8G8B8:
++        case Format::X8R8G8B8: cls = texpack::kBgra; break;
++        case Format::DXT1: cls = texpack::kDxt8; break;
++        case Format::DXT5: cls = texpack::kDxt16; break;
++        default: break;
++      }
++      if (cls >= 0) e = pack_->Find(src, pitch, uint8_t(cls), uint32_t(t.w), uint32_t(t.h));
++    }
++    DropReplacement(t);
++    if (!e) return;
++    SDL_GPUTextureCreateInfo ti{};
++    ti.type = SDL_GPU_TEXTURETYPE_2D;
++    ti.format = SDL_GPU_TEXTUREFORMAT_ASTC_6x6_UNORM;
++    ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
++    ti.width = e->w;
++    ti.height = e->h;
++    ti.layer_count_or_depth = 1;
++    ti.num_levels = e->levels;
++    SDL_GPUTransferBufferCreateInfo bi{};
++    bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
++    bi.size = e->size;
++    SDL_GPUTexture* hd = SDL_CreateGPUTexture(dev_, &ti);
++    SDL_GPUTransferBuffer* tb = hd ? SDL_CreateGPUTransferBuffer(dev_, &bi) : nullptr;
++    void* p = tb ? SDL_MapGPUTransferBuffer(dev_, tb, false) : nullptr;
++    SDL_GPUCommandBuffer* cmd = p ? SDL_AcquireGPUCommandBuffer(dev_) : nullptr;
++    if (!cmd) {  // out of memory, most likely: the game's own texture stays
++      WarnF("gfx: replacement texture %ux%u: %s\n", e->w, e->h, SDL_GetError());
++      if (p) SDL_UnmapGPUTransferBuffer(dev_, tb);
++      if (tb) SDL_ReleaseGPUTransferBuffer(dev_, tb);
++      if (hd) SDL_ReleaseGPUTexture(dev_, hd);
++      return;
++    }
++    std::memcpy(p, pack_->Data(*e), e->size);
++    SDL_UnmapGPUTransferBuffer(dev_, tb);
++    SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
++    uint32_t at = 0;
++    for (uint32_t l = 0; l < e->levels; l++) {
++      const uint32_t w = std::max(1, e->w >> l), h = std::max(1, e->h >> l);
++      SDL_GPUTextureTransferInfo from{};
++      from.transfer_buffer = tb;
++      from.offset = at;
++      SDL_GPUTextureRegion to{};
++      to.texture = hd;
++      to.mip_level = l;
++      to.w = w;
++      to.h = h;
++      to.d = 1;
++      SDL_UploadToGPUTexture(cp, &from, &to, false);
++      at += texpack::LevelBytes(w, h);
++    }
++    SDL_EndGPUCopyPass(cp);
++    SDL_ReleaseGPUTransferBuffer(dev_, tb);
++    // A level's load replaces hundreds at once: the copies on their way to
++    // the GPU are held to a few dozen MB.
++    pack_in_flight_ += e->size;
++    if (pack_in_flight_ > (48u << 20)) {
++      pack_in_flight_ = 0;
++      if (SDL_GPUFence* f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) {
++        SDL_WaitForGPUFences(dev_, true, &f, 1);
++        SDL_ReleaseGPUFence(dev_, f);
++      }
++    } else {
++      SDL_SubmitGPUCommandBuffer(cmd);
++    }
++    t.hd = hd;
++    if (++pack_used_ == 1) std::fprintf(stderr, "gfx: texture pack in use\n");
++  }
++
++  // What a draw samples for `t`; a replacement brings mip levels the game's
++  // texture may not have, so the sampler is made to use them.
++  static SDL_GPUTexture* Sampled(const Tex& t, SamplerKey* k) {
++    if (!t.hd) return t.tex;
++    if (k->min == SDL_GPU_FILTER_LINEAR) {
++      if (k->mip == 0xFF) k->min_lod = 0;
++      k->mip = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
++    }
++    return t.hd;
++  }
++
+   // ---- uploads
+ 
+   // Queues `rows` rows of `row_bytes` (pixel rows, or rows of 4x4 blocks
+@@ -2547,8 +2661,9 @@ void main() {
+   void BindStageTextures(Cmd& c) {
+     for (int s = 0; s < 8; s++) {
+       auto it = textures_.find(stage_tex_[s]);
+-      c.tex[s] = it != textures_.end() ? it->second.tex : nullptr;
+-      c.smp[s] = Sampler(StageSampler(s));
++      SamplerKey k = StageSampler(s);
++      c.tex[s] = it != textures_.end() ? Sampled(it->second, &k) : nullptr;
++      c.smp[s] = Sampler(k);
+     }
+   }
+ 
+@@ -2867,6 +2982,9 @@ void main() {
+   std::vector<Upload> uploads_;
+   bool bc_ = true;  // the GPU samples BC1-3 (else DXT is decoded on upload)
+   std::string dump_dir_;           // DumpTexturesTo
++  std::unique_ptr<TexturePack> pack_;  // UseTexturePack
++  size_t pack_in_flight_ = 0;  // bytes copied since the last wait
++  size_t pack_used_ = 0;
+   std::set<uint64_t> dumped_;      // content hashes already saved
+   std::vector<uint8_t> upload_bytes_;
+   std::vector<BlitTex> blit_pool_;
+diff --git a/src/runtime/gfx/texture_pack.cpp b/src/runtime/gfx/texture_pack.cpp
+new file mode 100644
+index 0000000..029c9ff
+--- /dev/null
++++ b/src/runtime/gfx/texture_pack.cpp
+@@ -0,0 +1,73 @@
++#include "runtime/gfx/texture_pack.h"
++
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <cerrno>
++#include <cstring>
++
++#include "runtime/log.h"
++
++namespace recomp::gfx {
++
++std::unique_ptr<TexturePack> TexturePack::Open(const std::string& path) {
++  const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
++  if (fd < 0) {
++    WarnF("gfx: texture pack %s: %s\n", path.c_str(), std::strerror(errno));
++    return nullptr;
++  }
++  struct stat st;
++  void* m = MAP_FAILED;
++  if (fstat(fd, &st) == 0 && uint64_t(st.st_size) >= sizeof(texpack::Header))
++    m = mmap(nullptr, size_t(st.st_size), PROT_READ, MAP_PRIVATE, fd, 0);
++  close(fd);
++  auto bad = [&](const char* why) {
++    WarnF("gfx: texture pack %s: %s\n", path.c_str(), why);
++    return nullptr;
++  };
++  if (m == MAP_FAILED) return bad("cannot be read");
++  std::unique_ptr<TexturePack> p(new TexturePack);
++  p->map_ = static_cast<const uint8_t*>(m);
++  p->size_ = uint64_t(st.st_size);
++  texpack::Header h;
++  std::memcpy(&h, m, sizeof h);
++  if (h.magic != texpack::kMagic || h.version != texpack::kVersion) return bad("not a pack this build reads");
++  if (h.index_offset % alignof(texpack::Entry) || h.index_offset > p->size_ ||
++      (p->size_ - h.index_offset) / sizeof(texpack::Entry) < h.count)
++    return bad("cut short");
++  p->entries_ = reinterpret_cast<const texpack::Entry*>(p->map_ + h.index_offset);
++  p->count_ = h.count;
++  // Everything a draw relies on is checked here, once.
++  uint64_t before = 0;
++  for (uint32_t i = 0; i < h.count; i++) {
++    const texpack::Entry& e = p->entries_[i];
++    uint64_t need = 0;
++    if (!e.w || !e.h || !e.levels || e.levels > 16) return bad("damaged index");
++    for (uint32_t l = 0; l < e.levels; l++)
++      need += texpack::LevelBytes(std::max(1, e.w >> l), std::max(1, e.h >> l));
++    if (need != e.size || e.offset > h.index_offset || h.index_offset - e.offset < e.size ||
++        (i && e.key <= before) || (std::max(e.w, e.h) >> (e.levels - 1)) == 0)
++      return bad("damaged index");
++    before = e.key;
++  }
++  return p;
++}
++
++TexturePack::~TexturePack() {
++  if (map_) munmap(const_cast<uint8_t*>(map_), size_t(size_));
++}
++
++const texpack::Entry* TexturePack::Find(const void* data, uint32_t pitch, uint8_t cls, uint32_t w,
++                                        uint32_t h) const {
++  const uint64_t key = texpack::Hash(data, pitch, cls, w, h);
++  const texpack::Entry* end = entries_ + count_;
++  const texpack::Entry* e = std::lower_bound(
++      entries_, end, key, [](const texpack::Entry& x, uint64_t k) { return x.key < k; });
++  return e != end && e->key == key && e->src_w == w && e->src_h == h && e->src_class == cls ? e
++                                                                                           : nullptr;
++}
++
++}  // namespace recomp::gfx
+diff --git a/src/runtime/gfx/texture_pack.h b/src/runtime/gfx/texture_pack.h
+new file mode 100644
+index 0000000..3410452
+--- /dev/null
++++ b/src/runtime/gfx/texture_pack.h
+@@ -0,0 +1,33 @@
++// A pack of replacement textures (texture_pack_format.h), mapped read-only.
++#pragma once
++#include <cstdint>
++#include <memory>
++#include <string>
++
++#include "runtime/gfx/texture_pack_format.h"
++
++namespace recomp::gfx {
++
++class TexturePack {
++ public:
++  // Null (and a warning) if the file is missing or damaged.
++  static std::unique_ptr<TexturePack> Open(const std::string& path);
++  ~TexturePack();
++  TexturePack(const TexturePack&) = delete;
++  TexturePack& operator=(const TexturePack&) = delete;
++
++  uint32_t count() const { return count_; }
++  // The replacement for a top level's bytes, or null.
++  const texpack::Entry* Find(const void* data, uint32_t pitch, uint8_t cls, uint32_t w,
++                             uint32_t h) const;
++  const uint8_t* Data(const texpack::Entry& e) const { return map_ + e.offset; }
++
++ private:
++  TexturePack() = default;
++  const uint8_t* map_ = nullptr;
++  uint64_t size_ = 0;
++  const texpack::Entry* entries_ = nullptr;
++  uint32_t count_ = 0;
++};
++
++}  // namespace recomp::gfx
+diff --git a/src/runtime/gfx/texture_pack_format.h b/src/runtime/gfx/texture_pack_format.h
+new file mode 100644
+index 0000000..4191449
+--- /dev/null
++++ b/src/runtime/gfx/texture_pack_format.h
+@@ -0,0 +1,75 @@
++// A pack of replacement textures (Device::UseTexturePack): the file format.
++// Game projects' tools write it; keep their copy of this header in step.
++//
++//   Header, texture data (each texture's mip levels, largest first, tightly
++//   packed ASTC 6x6 blocks), then `count` Entry records sorted by key.
++//
++// A texture is known by what the game uploads: its size, D3D format and a
++// hash of its top level's bytes. Little-endian, fixed-size fields.
++#pragma once
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++
++namespace texpack {
++
++constexpr uint32_t kMagic = 0x50545852;  // "RXTP"
++constexpr uint32_t kVersion = 1;
++constexpr uint32_t kBlock = 6;           // ASTC 6x6, 16 bytes a block
++
++struct Header {
++  uint32_t magic, version;
++  uint64_t index_offset;
++  uint32_t count, reserved;
++};
++struct Entry {
++  uint64_t key;       // Hash() of the source's top level
++  uint64_t offset;    // of the data, from the start of the file
++  uint32_t size;      // all levels
++  uint16_t src_w, src_h;
++  uint16_t w, h;      // of the replacement's top level
++  uint8_t src_class;  // SourceClass
++  uint8_t levels;
++  uint16_t reserved;
++};
++static_assert(sizeof(Header) == 24 && sizeof(Entry) == 32);
++
++// The source's bytes: 32-bit BGRA, or 8- or 16-byte DXT blocks.
++enum SourceClass : uint8_t { kBgra = 0, kDxt8 = 1, kDxt16 = 2 };
++
++inline uint32_t RowBytes(uint8_t cls, uint32_t w) {
++  return cls == kBgra ? w * 4 : (w + 3) / 4 * (cls == kDxt8 ? 8 : 16);
++}
++inline uint32_t Rows(uint8_t cls, uint32_t h) { return cls == kBgra ? h : (h + 3) / 4; }
++inline uint32_t LevelBytes(uint32_t w, uint32_t h) {
++  return (w + kBlock - 1) / kBlock * ((h + kBlock - 1) / kBlock) * 16;
++}
++
++inline uint64_t Mix(uint64_t h, uint64_t v) {
++  h = (h ^ v) * 0x9E3779B97F4A7C15ull;
++  return h ^ (h >> 32);
++}
++// Row by row, so a pitch wider than the row does not matter. Rows are whole
++// multiples of 4 bytes. The unused byte of X8R8G8B8 is not told apart: the
++// key is over the bytes as they are uploaded.
++inline uint64_t Hash(const void* data, uint32_t pitch, uint8_t cls, uint32_t w, uint32_t h) {
++  const uint32_t row = RowBytes(cls, w), rows = Rows(cls, h);
++  uint64_t k = Mix(0xCBF29CE484222325ull, uint64_t(w) << 32 | h << 4 | cls);
++  for (uint32_t y = 0; y < rows; y++) {
++    const uint8_t* p = static_cast<const uint8_t*>(data) + size_t(y) * pitch;
++    uint32_t x = 0;
++    for (; x + 8 <= row; x += 8) {
++      uint64_t v;
++      std::memcpy(&v, p + x, 8);
++      k = Mix(k, v);
++    }
++    if (x < row) {
++      uint32_t v;
++      std::memcpy(&v, p + x, 4);
++      k = Mix(k, v);
++    }
++  }
++  return k;
++}
++
++}  // namespace texpack
+diff --git a/src/runtime/hle/present.cpp b/src/runtime/hle/present.cpp
+index 3e8ab58..0737f0f 100644
+--- a/src/runtime/hle/present.cpp
++++ b/src/runtime/hle/present.cpp
+@@ -204,6 +204,8 @@ std::unique_ptr<gfx::Device> CreateGfxDevice(SDL_Window* w) {
+   if (const char* e = Env("NO_BC"); e && *e == '1') d->DecodeDxtOnUpload();
+   // <ID>_DUMP_TEXTURES=dir: the game's textures saved as they are uploaded.
+   if (const char* e = Env("DUMP_TEXTURES"); e && *e) d->DumpTexturesTo(e);
++  // <ID>_TEXTURE_PACK=file: replacement textures (gfx/texture_pack.h).
++  if (const char* e = Env("TEXTURE_PACK"); e && *e) d->UseTexturePack(e);
+   return d;
+ }
+ 
