@@ -29,6 +29,10 @@ switches between the upscaled and the original textures.
 | PC DVD, English (volume `GETTING_UP`) | `MEGUCUP.DAT` (the disc's name for `GettingUp.exe`) SHA-256 `e2f4aac494617d31...` |
 | Steam | `GettingUp.exe` SHA-256 `55e9e2cf87b862b0...` (by its published hash; not tried in this fork) |
 
+Of the disc, the files the launcher parses or translates have to be the known
+ones, by SHA-256. Of a Steam copy, `GettingUp.exe` and `GCore.dll` do; its other
+DLLs are only checked to be the right version.
+
 Everything it makes is in `~/Library/Application Support/Getting Up`; saves
 are in `~/Library/Application Support/gu`, as with the builds below.
 
